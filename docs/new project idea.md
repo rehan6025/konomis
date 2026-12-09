@@ -222,42 +222,112 @@ Matches speed, reliability, and backend scalability:
 
 ---
 
-## 9. How to Proceed: Step-by-Step Build Plan
+## 9. Product Roadmap: MVP First $\to$ Real Users $\to$ Scale
 
-> **Rule of thumb:** Build the **smallest working loop first** so you can actually use it between your laptop and PC by Week 2—then add fancy features.
-
-### Phase 1: Project Skeleton & Database (Days 1–3)
-- [ ] Set up a monorepo (`apps/api`, `apps/cli`, `apps/mcp`, `packages/shared`, or clean modular folders).
-- [ ] Spin up PostgreSQL (`pgvector`) + Redis via `docker-compose.yml`.
-- [ ] Create the database tables above (using Prisma or Drizzle).
-
-### Phase 2: The Core Code Indexer (Week 1)
-- [ ] Build a Tree-sitter parser for **TypeScript / JavaScript** (add Python/Go later).
-- [ ] Extract functions, classes, signatures, imports, and call edges into `code_symbols` & `symbol_dependencies`.
-- [ ] Add **Incremental Git Diffing**: compare `HEAD~1` vs `HEAD` with `git diff-tree` so only changed files are re-parsed.
-- [ ] Write the **BFS Token-Budget Pruner** (`get_symbol_graph`) that stops once the token budget is full.
-
-### Phase 3: The Cross-Device Checkpoint & MCP Server (Week 2)
-- [ ] Build the API endpoints: `POST /checkpoints`, `GET /checkpoints/latest?repo=...&branch=...`, `POST /decisions`.
-- [ ] Build the MCP server using `@modelcontextprotocol/sdk` exposing the 4 tools (`get_session_handoff`, `get_symbol_graph`, `record_decision`, `search_memory`).
-- [ ] Build the CLI (`konomis init`, `konomis checkpoint`, `konomis sync`, `konomis resume`).
-- [ ] **Real-World Test #1:** Use it yourself! Start a coding task on your laptop, run `konomis checkpoint`, pull on your PC, and verify the AI resumes cleanly.
-
-### Phase 4: Transcript Adapters & Background Workers (Week 3)
-- [ ] Hook up **BullMQ** workers so `konomis push` / Git webhooks index commits asynchronously without blocking the CLI.
-- [ ] Build the first **Session Transcript Adapter** (e.g., Claude Code `.jsonl` or Codex logs) + an LLM summarizer job so users don't even have to type manual checkpoint messages—Konomis extracts the goal, failed attempts, and next steps automatically.
-- [ ] Add `pgvector` embeddings to `context_decisions` and `code_symbols`.
-
-### Phase 5: Web Dashboard & Benchmarks (Week 4)
-- [ ] Build the **Next.js Dashboard**: Repos $\to$ Branches $\to$ Session Timeline + Decisions + Symbol Map.
-- [ ] Add **Token Savings Telemetry**: log `tokens_returned` vs `raw_file_tokens_avoided` on every MCP call.
-- [ ] Run a real benchmark on 2–3 open-source repos comparing *Raw AI Exploration* vs *Konomis MCP* and put the exact numbers in your README.
+> **Core Philosophy:** Don't build in a cave for 3 months. Build the **smallest version you use every day**, put it in other developers' hands early, and let real usage tell you what to build next.
 
 ---
 
-## 10. Scope Guardrails (What NOT to Build in v1)
+### Phase 0: Skeleton & Plumbing (1 Sitting / ~2–3 Hours)
+**Goal:** Set up the empty house and prove `CLI -> Server -> Postgres` works before writing any AI logic.
 
-To make sure this ships as a real product and doesn't stall:
-* **Skip** 28 programming languages on day 1 — start with **TypeScript/JS + Python**.
-* **Skip** complex GitHub PR review bots, code-health scores, dead-code linters, and CI coverage mapping (that's Repowise's lane, not yours).
-* **Skip** syncing giant raw chat logs verbatim — always compress into **Goals + Decisions + Failed Attempts + Touched Symbols**.
+```text
+konomis/
+├── package.json              # Workspace config (pnpm/npm workspaces)
+├── docker-compose.yml        # Postgres (pgvector/pgvector:pg16) + Redis
+├── packages/shared/          # Shared TS types (Checkpoint, Symbol, Decision)
+└── apps/
+    ├── server/               # Backend API + DB + BullMQ workers
+    ├── cli/                  # `konomis` terminal tool
+    └── mcp/                  # MCP server for Cursor / Claude / Antigravity
+```
+
+- [ ] Initialize the workspace (`apps/server`, `apps/cli`, `apps/mcp`, `packages/shared`).
+- [ ] Spin up PostgreSQL (`pgvector`) + Redis via `docker-compose.yml`.
+- [ ] Create the core tables in Drizzle ORM (or raw SQL migrations).
+- [ ] **Sanity Check:** Hit `POST /checkpoints` from `apps/cli` and verify a row lands in Postgres.
+
+---
+
+### Phase 1: The Usable MVP ("Never Lose Context Again")
+**Goal:** A tight, working tool that solves the Laptop $\leftrightarrow$ PC problem and saves tokens—good enough that **you use it on your own projects daily**.
+
+#### What Goes Into the MVP
+1. **Simple Auth & Remote Sync:**
+   * Basic GitHub login or API key (`konomis login`) so your Laptop and PC sync through a central server (not just `localhost`).
+2. **One-Command Setup (`konomis init`):**
+   * Registers the Konomis MCP server inside Cursor / Claude Code / Antigravity configs.
+   * Injects the enforcement rules into `.cursorrules` / `CLAUDE.md` so agents don't skip Konomis and start scraping.
+3. **Lightweight Code Map (TypeScript / JS only):**
+   * Tree-sitter extracts functions, classes, types, imports, and call edges.
+   * Incremental updates via `git diff-tree` (only re-parses modified files).
+   * BFS token-budget pruner (`get_symbol_graph`) that fits the architectural map inside e.g. `2,000` tokens.
+4. **Manual Checkpoints & Resume:**
+   * `konomis checkpoint -m "goal, what failed, next step"` (saves branch + dirty git status + touched symbols + your note).
+   * `konomis resume` on your other machine (pulls latest checkpoint and gives you/your AI a instant handoff).
+5. **Core MCP Server (`@modelcontextprotocol/sdk`):**
+   * Expose 3 essential tools: `get_session_handoff`, `get_symbol_graph`, and `record_decision`.
+
+#### MVP "Definition of Done"
+* [ ] Use Konomis yourself across your Laptop and Desktop PC for **5 real coding days** on another project (like SellVia or GitDrop).
+* [ ] Fix every annoyance you personally hit (slow CLI commands, confusing prompts, AI ignoring MCP, missing fields in handoff).
+
+---
+
+### Phase 2: Frictionless UX & First Real Users (Launch!)
+**Goal:** Remove every reason a stranger would bounce in the first 60 seconds, then launch publicly to get real users.
+
+> **Why dev tools fail to get users:** If people have to install Docker, set up Postgres, and manually type summaries after every session, **they won't use it**. Phase 2 removes that friction.
+
+1. **Zero-Config Onboarding (Hosted Free Tier + `npx`):**
+   * Deploy `apps/server` on a cheap VPS / Railway / Render (`api.konomis.dev`) with managed Postgres + Redis.
+   * Users just run `npx konomis init` $\to$ browser GitHub login $\to$ **working in 30 seconds** (keep `docker-compose.yml` for self-hosters).
+2. **Automatic Checkpoints (No Manual Typing Required):**
+   * Build the first **Session Transcript Adapters** (Claude Code `.jsonl`, Cursor local logs, Codex) + a Git `post-commit` / `pre-push` hook.
+   * Run a lightweight LLM summarizer job (via BullMQ) that automatically extracts **Goal + Failed Attempts + Decisions + Next Steps** from the session—so users don't have to remember to run `konomis checkpoint`.
+3. **Proof & Telemetry:**
+   * Track `tokens_served` vs `estimated_raw_tokens_saved` on every MCP call and print a small summary (`"Konomis saved ~14,200 tokens this session"`).
+   * Run a clear benchmark on 2–3 public repos comparing *Raw AI Exploration* vs *Konomis MCP*.
+4. **Public Launch & Feedback Loop:**
+   * Record a **60-second demo video**: *Start debugging in Claude Code on Laptop $\to$ `git push` $\to$ Sit at PC, open Cursor, say "continue" $\to$ AI picks up mid-thought.*
+   * Publish `@konomis/cli` to npm and share on **Show HN, r/ClaudeAI, r/cursor, X/Twitter, and Discord AI dev communities**.
+   * Add a dead-simple feedback link / GitHub Issues template and talk directly to the first 10–20 active users.
+
+---
+
+### Phase 3: Deep Intelligence & "GitHub for Context" Web UI
+**Goal:** Turn Konomis from a handy CLI/MCP tool into a full platform teams and power users rely on daily (shaped by Phase 2 user feedback).
+
+1. **The Web Dashboard (Next.js + Tailwind):**
+   * **Repos $\to$ Branches $\to$ Session Timeline:** Visual feed of every checkpoint across devices and editors (e.g., *Laptop/Cursor 2h ago $\to$ PC/Claude Code just now*).
+   * **Decision Log:** Searchable timeline of "Why we built it this way" pinned to files and commits.
+   * **Symbol Graph & Savings Meter:** Visual map of indexed symbols and real-time token savings charts.
+2. **Hybrid Memory Search (`search_memory`):**
+   * Add `pgvector` embeddings + keyword search over past checkpoints, commit messages, and architectural decisions.
+3. **GitHub App / Webhooks (Always-Fresh Index):**
+   * Connect GitHub Webhooks to BullMQ workers so pushing code from *anywhere* (even GitHub web editor or CI) automatically updates the symbol index in the background.
+4. **More Languages & IDEs:**
+   * Expand Tree-sitter support from TS/JS to **Python, Go, and Rust**.
+   * Add adapters for **Windsurf, Cline, Zed, and Gemini CLI**.
+
+---
+
+### Phase 4: Team Memory & Sustainable Growth
+**Goal:** Expand from a solo-developer tool (Laptop $\leftrightarrow$ PC) into **Team Institutional Memory**.
+
+1. **Multiplayer Context ("Teammate A $\to$ Teammate B"):**
+   * When your teammate investigates a bug or rejects a library on `feat/checkout`, your AI automatically inherits that knowledge when working on the same branch or files.
+2. **IDE Status Extension / Tray App:**
+   * Subtle status bar indicator (*"Konomis: Synced · 48k tokens saved"*) + one-click *"Switch Device / Copy Handoff"* button without opening a terminal.
+3. **Open-Core Business Model (If Turning Into a Real SaaS):**
+   * **Open Source / Free Self-Host:** Full CLI, MCP server, local/Docker mode.
+   * **Hosted Pro / Teams:** Zero-setup cloud sync, hosted transcript compression, team-shared decision history, GitHub Org repo sync.
+
+---
+
+## 10. Rules to Make Sure People Actually Use It
+
+* **Rule 1 — Ship the MVP to yourself first:** If *you* stop using Konomis between your laptop and PC after 3 days, fix whatever felt annoying before adding new features.
+* **Rule 2 — 30-second time-to-value:** Never force a new user to configure Postgres/Redis manually just to test the cloud sync—give them `npx konomis init` + 1-click GitHub login.
+* **Rule 3 — Automate the capture:** Developers are lazy when switching machines; automatic transcript + git hook capture (Phase 2) is what turns Konomis from a "cool demo" into a daily habit.
+* **Rule 4 — Keep scope sharp:** Skip complex code-health scores, dead-code scanners, and PR review bots (that's Repowise's lane). Own **Cross-Device Memory + Token-Efficient Context** completely.

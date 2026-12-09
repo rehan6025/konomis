@@ -1,0 +1,13 @@
+{
+  "name": "konomis",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev:server": "pnpm --filter @konomis/server start:dev",
+    "dev:mcp": "pnpm --filter @konomis/mcp dev",
+    "db:push": "pnpm --filter @konomis/server db:push"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
+  }
+}

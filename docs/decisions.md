@@ -1,0 +1,39 @@
+# Engineering Decisions Log
+
+Plain-English notes on problems we hit and why we solved them a certain way.
+
+---
+
+### 1. Different Folder Paths & Git URLs Across Devices
+* **Problem:** Laptop (`D:\code\app`) and PC (`/Users/rehan/app`) have different folder paths. Plus, one machine might clone with HTTPS (`https://github.com/u/r.git`) and the other with SSH (`git@github.com:u/r.git`).
+* **Decision:** Identify every project by its **normalized `git remote origin` URL + active branch** (e.g. `github.com/u/r` + `feat/auth`), never by local folder path.
+
+### 2. How We Capture Session Context (No Heavy Backend LLM in MVP)
+* **Problem:** Auto-summarizing raw IDE chat logs on every message wastes tokens and costs money; manual git-style CLI messages get ignored or lack detail.
+* **Decision:** The user asks their active IDE AI (Antigravity, Codex, Claude, Cursor) to save a checkpoint via MCP before wrapping up. The IDE AI writes a structured Handoff Card for \$0 backend LLM cost.
+
+### 3. Tree-sitter Runs on the Server Worker (Not CLI)
+* **Problem:** Running native C++ Tree-sitter bindings inside the user's CLI often breaks on Windows (`node-gyp` errors) and duplicates work when GitHub Webhooks are added later.
+* **Decision:** `konomis CLI` sends only changed files on commit; the Server's BullMQ worker runs Tree-sitter.
+
+### 4. Fast Write + Async Enrich for Checkpoints & Decisions
+* **Problem:** If `POST /checkpoints` only went into a queue, switching from Laptop to PC 5 seconds later might show stale context; but calling an embedding API synchronously slows down writes.
+* **Decision:** Write the raw text row straight to Postgres immediately (`~5ms`), then queue vector embedding in Redis/BullMQ in the background.
+
+### 5. Separate `PG_POOL` and `DRIZZLE` Tokens in NestJS
+* **Problem:** Drizzle (`drizzle(pool)`) is a plain object, not a class, and doesn't expose `pool.end()` for graceful shutdown.
+* **Decision:** Use unique `Symbol` DI tokens (`PG_POOL`, `DRIZZLE`, `REDIS`) inside `@Global() DbModule`, export only `DRIZZLE` and `REDIS`, and keep `PG_POOL` private to close connections cleanly on `OnModuleDestroy`.
+
+### 6. Append-Only Checkpoints (Never Overwrite)
+* **Problem:** When saving a new checkpoint on the same branch, we could either update one row or insert a new row each time.
+* **Decision:** Always **insert a new row** into `session_checkpoints`, and let `GET /checkpoints/latest` fetch the newest one (`ORDER BY created_at DESC LIMIT 1`). That preserves a full session timeline and lets us search older sessions later.
+
+### 7. Scope Repositories by `(owner_id, remote_url)`
+* **Problem:** If `remote_url` is globally unique, two users working on the same repo (or guessing a private URL) would collide or read each other's checkpoints.
+* **Decision:** Add `owner_id` to `repositories` with a composite unique key `(owner_id, remote_url)`. In local dev `ApiKeyGuard` defaults `owner_id` to `"local"`, and in production it comes from the user's API key.
+
+### 8. Repository Interfaces Behind Services (`IRepoStore`, `ICheckpointStore`)
+* **Problem:** Calling Drizzle directly inside services couples business logic to Postgres, making fast unit tests impossible without a live DB.
+* **Decision:** Put Drizzle queries inside `DrizzleRepoStore` / `DrizzleCheckpointStore` behind interfaces so services can be unit-tested in milliseconds with fake in-memory stores.
+
+

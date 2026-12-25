@@ -1,57 +1,83 @@
 import type { CheckpointResponse } from "@konomis/shared";
-import { Inject, Injectable, NotImplementedException } from "@nestjs/common";
-import { and, desc, eq } from "drizzle-orm";
-import { DRIZZLE, type DrizzleDb } from "../db/db.module.js";
-import { repositories, sessionCheckpoints } from "../db/schema.js";
+import { Inject, Injectable, NotFoundException } from "@nestjs/common";
+import type { SessionCheckpoint } from "../db/schema.js";
+import {
+  CHECKPOINT_STORE,
+  REPO_STORE,
+  type ICheckpointStore,
+  type IRepoStore,
+} from "./checkpoints.ports.js";
 import type { CreateCheckpointInput } from "./checkpoints.schema.js";
+import { RepoUrlNormalizer } from "./repo-url.normalizer.js";
 
 @Injectable()
 export class CheckpointsService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
+  constructor(
+    private readonly normalizer: RepoUrlNormalizer,
+    @Inject(REPO_STORE) private readonly repoStore: IRepoStore,
+    @Inject(CHECKPOINT_STORE) private readonly checkpointStore: ICheckpointStore,
+  ) {}
 
-  /**
-   * Turns SSH ("git@github.com:user/repo.git") and HTTPS ("https://github.com/user/repo.git")
-   * into the same canonical form ("github.com/user/repo").
-   */
-  normalizeRepoUrl(rawUrl: string): string {
-    // TODO:
-    // 1. Trim + lowercase
-    // 2. Strip leading "https://", "http://", "ssh://", and "git@"
-    // 3. Replace ":" (between host and owner) with "/"
-    // 4. Strip trailing ".git" and "/"
-    void rawUrl;
-    throw new NotImplementedException("TODO: implement normalizeRepoUrl");
+  async create(
+    input: CreateCheckpointInput,
+    ownerId: string,
+  ): Promise<CheckpointResponse> {
+    const { canonicalUrl, repoName } = this.normalizer.normalize(input.repoUrl);
+    const repo = await this.repoStore.upsert(ownerId, repoName, canonicalUrl);
+
+    const saved = await this.checkpointStore.insert({
+      repositoryId: repo.id,
+      branch: input.branch,
+      deviceName: input.deviceName,
+      agentHarness: input.agentHarness,
+      workingGoal: input.workingGoal,
+      failedAttempts: input.failedAttempts,
+      nextSteps: input.nextSteps,
+      touchedSymbols: input.touchedSymbols,
+      summary: input.summary ?? null,
+    });
+
+    return this.toResponse(saved, repo.remoteUrl);
   }
 
-  async create(input: CreateCheckpointInput): Promise<CheckpointResponse> {
-    // TODO:
-    // 1. Normalize `input.repoUrl` and derive repo `name` (last segment after "/")
-    // 2. Upsert into `repositories` using `.onConflictDoUpdate({ target: repositories.remoteUrl, set: { name } }).returning()`
-    // 3. Insert into `sessionCheckpoints` using `.returning()`
-    // 4. Map DB row -> CheckpointResponse (convert `createdAt` Date -> ISO string, `summary ?? undefined`)
-    void this.db;
-    void repositories;
-    void sessionCheckpoints;
-    void input;
-    throw new NotImplementedException("TODO: implement create checkpoint");
+  async getLatest(
+    repoUrl: string,
+    branch: string,
+    ownerId: string,
+  ): Promise<CheckpointResponse> {
+    const { canonicalUrl } = this.normalizer.normalize(repoUrl);
+    const repo = await this.repoStore.findByUrl(ownerId, canonicalUrl);
+
+    if (!repo) {
+      throw new NotFoundException(`Repository not found for ${canonicalUrl}`);
+    }
+
+    const latest = await this.checkpointStore.findLatest(repo.id, branch);
+    if (!latest) {
+      throw new NotFoundException(
+        `No checkpoint found for ${canonicalUrl} on branch "${branch}"`,
+      );
+    }
+
+    return this.toResponse(latest, repo.remoteUrl);
   }
 
-  async getLatest(repoUrl: string, branch: string): Promise<CheckpointResponse> {
-    // TODO:
-    // 1. Normalize `repoUrl`
-    // 2. Find matching repo in `repositories` (`eq(repositories.remoteUrl, normalizedUrl)`)
-    //    -> if missing, throw new NotFoundException(...)
-    // 3. Query newest checkpoint in `sessionCheckpoints`:
-    //    .where(and(eq(sessionCheckpoints.repositoryId, repo.id), eq(sessionCheckpoints.branch, branch)))
-    //    .orderBy(desc(sessionCheckpoints.createdAt))
-    //    .limit(1)
-    //    -> if missing, throw new NotFoundException(...)
-    // 4. Return mapped CheckpointResponse
-    void and;
-    void desc;
-    void eq;
-    void repoUrl;
-    void branch;
-    throw new NotImplementedException("TODO: implement getLatest checkpoint");
+  private toResponse(
+    row: SessionCheckpoint,
+    repoUrl: string,
+  ): CheckpointResponse {
+    return {
+      id: row.id,
+      repoUrl,
+      branch: row.branch,
+      deviceName: row.deviceName,
+      agentHarness: row.agentHarness,
+      workingGoal: row.workingGoal,
+      failedAttempts: row.failedAttempts,
+      nextSteps: row.nextSteps,
+      touchedSymbols: row.touchedSymbols,
+      summary: row.summary ?? undefined,
+      createdAt: row.createdAt.toISOString(),
+    };
   }
 }

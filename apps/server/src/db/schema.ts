@@ -7,16 +7,24 @@ import {
     serial,
     text,
     timestamp,
+    uniqueIndex,
     varchar,
 } from "drizzle-orm/pg-core";
 
-export const repositories = pgTable("repositories", {
-    id: serial("id").primaryKey(),
-    name: varchar("name", { length: 255 }).notNull(),
-    remoteUrl: text("remote_url").notNull().unique(),
-    defaultBranch: varchar("default_branch", { length: 64 }).default("main").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const repositories = pgTable(
+    "repositories",
+    {
+        id: serial("id").primaryKey(),
+        ownerId: varchar("owner_id", { length: 128 }).notNull(),
+        name: varchar("name", { length: 255 }).notNull(),
+        remoteUrl: text("remote_url").notNull(),
+        defaultBranch: varchar("default_branch", { length: 64 }).default("main").notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (table) => [
+        uniqueIndex("uq_repo_owner_url").on(table.ownerId, table.remoteUrl),
+    ],
+);
 
 export const sessionCheckpoints = pgTable(
     "session_checkpoints",

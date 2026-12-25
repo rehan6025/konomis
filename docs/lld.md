@@ -61,7 +61,7 @@ classDiagram
         +processDiffJob(job) void
     }
     class ParserRegistry {
-        -Map parsers
+        -Map~string, ILanguageParser~ parsers
         +register(parser) void
         +getParser(ext) ILanguageParser
     }
@@ -123,7 +123,7 @@ classDiagram
 
     %% ===== CLI SETUP (HARNESS ADAPTERS) =====
     class InitCommand {
-        -IHarnessConfigurator[] configurators
+        -List~IHarnessConfigurator~ configurators
         +run() void
     }
     class IHarnessConfigurator {

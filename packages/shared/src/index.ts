@@ -4,6 +4,7 @@ export interface CreateCheckpointDto {
   repoUrl: string;
   branch: string;
   deviceName: string;
+  commitSha?: string;
   agentHarness: AgentHarness;
   workingGoal: string;
   failedAttempts?: string[];
@@ -11,20 +12,6 @@ export interface CreateCheckpointDto {
   touchedSymbols?: string[];
   summary?: string;
 }
-
-export interface CheckpointResponse extends CreateCheckpointDto {
-  id: number;
-  createdAt: string;
-}
-
-export interface CreateDecisionDto {
-  repoUrl: string;
-  branch?: string;
-  filePath?: string;
-  title: string;
-  content: string;
-}
-
 
 export interface CheckpointResponse extends CreateCheckpointDto {
   id: number;

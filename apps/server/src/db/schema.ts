@@ -34,6 +34,7 @@ export const sessionCheckpoints = pgTable(
             .notNull()
             .references(() => repositories.id, { onDelete: "cascade" }),
         branch: varchar("branch", { length: 128 }).notNull(),
+        commitSha: varchar("commit_sha", { length: 40 }),
         deviceName: varchar("device_name", { length: 128 }).notNull(),
         agentHarness: varchar("agent_harness", { length: 64 }).$type<AgentHarness>().notNull(),
         workingGoal: text("working_goal").notNull(),

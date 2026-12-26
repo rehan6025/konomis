@@ -16,7 +16,7 @@ export class CheckpointsService {
     private readonly normalizer: RepoUrlNormalizer,
     @Inject(REPO_STORE) private readonly repoStore: IRepoStore,
     @Inject(CHECKPOINT_STORE) private readonly checkpointStore: ICheckpointStore,
-  ) {}
+  ) { }
 
   async create(
     input: CreateCheckpointInput,
@@ -28,6 +28,7 @@ export class CheckpointsService {
     const saved = await this.checkpointStore.insert({
       repositoryId: repo.id,
       branch: input.branch,
+      commitSha: input.commitSha ?? null,
       deviceName: input.deviceName,
       agentHarness: input.agentHarness,
       workingGoal: input.workingGoal,
@@ -70,6 +71,7 @@ export class CheckpointsService {
       id: row.id,
       repoUrl,
       branch: row.branch,
+      commitSha: row.commitSha ?? undefined,
       deviceName: row.deviceName,
       agentHarness: row.agentHarness,
       workingGoal: row.workingGoal,

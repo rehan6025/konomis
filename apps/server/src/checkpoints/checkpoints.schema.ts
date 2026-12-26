@@ -10,6 +10,7 @@ export const agentHarnessSchema = z.enum([
 export const createCheckpointSchema = z.object({
   repoUrl: z.string().trim().min(1),
   branch: z.string().trim().min(1).max(128),
+  commitSha: z.string().trim().min(7).max(40).optional(),
   deviceName: z.string().trim().min(1).max(128),
   agentHarness: agentHarnessSchema,
   workingGoal: z.string().trim().min(1),

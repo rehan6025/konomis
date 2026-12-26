@@ -56,6 +56,7 @@ class FakeCheckpointStore implements ICheckpointStore {
       id: this.nextId++,
       repositoryId: data.repositoryId,
       branch: data.branch,
+      commitSha: data.commitSha ?? null,
       deviceName: data.deviceName,
       agentHarness: data.agentHarness,
       workingGoal: data.workingGoal,
@@ -97,6 +98,7 @@ describe("CheckpointsService", () => {
       {
         repoUrl: "git@github.com:rehan/sellvia.git",
         branch: "feat/flash-sale",
+        commitSha: "abc1234",
         deviceName: "laptop",
         agentHarness: "antigravity",
         workingGoal: "Fix checkout race condition",
@@ -114,6 +116,7 @@ describe("CheckpointsService", () => {
     );
 
     expect(resumed.repoUrl).toBe("github.com/rehan/sellvia");
+    expect(resumed.commitSha).toBe("abc1234");
     expect(resumed.workingGoal).toBe("Fix checkout race condition");
     expect(resumed.failedAttempts).toEqual(["Redis Redlock too slow"]);
     expect(resumed.agentHarness).toBe("antigravity");

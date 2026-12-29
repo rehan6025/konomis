@@ -34,17 +34,19 @@ konomis/
 │   ├── lld.md                # Class diagram, OOP patterns, and edge cases
 │   ├── decisions.md          # Plain-English engineering decisions log
 │   └── market-research.md    # Late-2026 competitor & developer-pain synthesis
-└── docker-compose.yaml       # Local PostgreSQL (pgvector/pg16) + Redis
+└── docker-compose.yaml       # Local PostgreSQL (pgvector/pg16) for sync server dev/self-hosting
 ```
 
 ---
 
-## Quickstart (Local Development)
+## Quickstart (Developing / Self-Hosting the Sync Server)
+
+> **Note for end users:** Docker is **only** needed to develop or self-host the sync server (`apps/server`). End users will connect via the hosted free tier (`npx konomis init`) or local `.konomis/HANDOFF.md` / `.konomis/graph.db` with zero Docker required.
 
 ### Prerequisites
-* Node.js (v20+), `pnpm`, Docker Desktop
+* Node.js (v20+), `pnpm`, Docker Desktop (for local PostgreSQL)
 
-### 1. Start PostgreSQL (`pgvector`) & Redis
+### 1. Start PostgreSQL (`pgvector`)
 ```bash
 docker compose up -d
 docker exec -it pgvector-db psql -U postgres -d konomis -c "CREATE EXTENSION IF NOT EXISTS vector;"
@@ -66,7 +68,7 @@ pnpm --filter @konomis/server test
 pnpm dev:server
 ```
 
-Verify health: `GET http://localhost:3000/health` $\to$ `{"status":"ok","postgres":"up","redis":"up"}`.
+Verify health: `GET http://localhost:3000/health` $\to$ `{"status":"ok","postgres":"up"}`.
 
 ---
 

@@ -112,7 +112,7 @@ Based on our late-2026 ecosystem research (`docs/market-research.md`):
 ## 7. Tech Stack
 
 * **Monorepo:** `pnpm` workspaces (`apps/server`, `apps/mcp`, `apps/cli`, `packages/shared`) + TypeScript (ESM `NodeNext`)
-* **Backend:** NestJS v12, Zod validation pipes, Drizzle ORM, PostgreSQL (`pgvector`), Redis + BullMQ
+* **Backend:** NestJS v12, Zod validation pipes, Drizzle ORM, PostgreSQL (`pgvector`)
 * **MCP & CLI:** `@modelcontextprotocol/sdk`, `zod`, `commander`
 * **AST Engine *(Slice 3)*:** `tree-sitter` (TypeScript/JS first, Python/Go later)
 * **Testing:** Vitest (`RepoUrlNormalizer`, `CheckpointsService`, `KonomisMcpServer`, `SymbolGraphPruner`)
@@ -124,8 +124,8 @@ Based on our late-2026 ecosystem research (`docs/market-research.md`):
 
 ### Slice 0: Skeleton & Plumbing — **Done**
 - [x] `pnpm` monorepo (`apps/server`, `apps/mcp`, `apps/cli`, `packages/shared`)
-- [x] `docker-compose.yaml` (`pgvector/pgvector:pg16` + `redis`)
-- [x] `@Global() DbModule` (Drizzle + Redis) + `GET /health`
+- [x] `docker-compose.yaml` (`pgvector/pgvector:pg16` — Redis/BullMQ removed in Decision #14)
+- [x] `@Global() DbModule` (Drizzle + Postgres pool) + `GET /health`
 
 ### Slice 1: Save & Resume Backend (`apps/server`) — **Done**
 - [x] `repositories` (`ownerId`, composite `uq_repo_owner_url`) & `session_checkpoints` (`shortId`, `worktreeKey`, `commitSha`, `dirtyFiles`, `supersededBy`) schema + migration `0002_wakeful_omega_flight.sql`

@@ -60,6 +60,11 @@ Plain-English notes on problems we hit and why we solved them a certain way.
   * Return compact Markdown + `[Konomis]` status line from `apps/mcp` in Slice 2A, plus a `.konomis/HANDOFF.md` local mirror for offline fallback and human inspection.
   * Wire lifecycle hooks in Slice 2B (`konomis init`), then add `konomis rescue` (transcript tail extraction) in Slice 2C.
 
+### 14. Remove Redis & BullMQ Until Actually Needed (YAGNI)
+* **Problem:** After moving Tree-sitter AST parsing 100% local (#13), Redis/BullMQ were only used for `redis.ping()` in `/health`—adding dead infra and confusing anyone opening the repo.
+* **Decision:** Remove Redis, `ioredis`, `bullmq`, and `@nestjs/bullmq` from `docker-compose.yaml`, `DbModule`, `/health`, and `README.md`. Keep Docker Compose only for `pgvector/pgvector:pg16` (sync server dev/self-hosting). If async embedding jobs are needed later, add a queue back then.
+
+
 
 
 

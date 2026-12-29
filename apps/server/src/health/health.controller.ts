@@ -1,36 +1,30 @@
 import {
-    Controller,
-    Get,
-    Inject,
-    ServiceUnavailableException,
+  Controller,
+  Get,
+  Inject,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { sql } from "drizzle-orm";
-import type { Redis } from "ioredis";
-import { DRIZZLE, REDIS, type DrizzleDb } from "../db/db.module.js";
+import { DRIZZLE, type DrizzleDb } from "../db/db.module.js";
 
 @Controller("health")
 export class HealthController {
-    constructor(
-        @Inject(DRIZZLE) private readonly db: DrizzleDb,
-        @Inject(REDIS) private readonly redis: Redis,
-    ) { }
+  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
 
-    @Get()
-    async check() {
-        try {
-            await this.db.execute(sql`SELECT 1`);
-            const pong = await this.redis.ping();
+  @Get()
+  async check() {
+    try {
+      await this.db.execute(sql`SELECT 1`);
 
-            return {
-                status: "ok",
-                postgres: "up",
-                redis: pong === "PONG" ? "up" : "degraded",
-            };
-        } catch (err) {
-            throw new ServiceUnavailableException({
-                status: "error",
-                message: err instanceof Error ? err.message : "Dependency check failed",
-            });
-        }
+      return {
+        status: "ok",
+        postgres: "up",
+      };
+    } catch (err) {
+      throw new ServiceUnavailableException({
+        status: "error",
+        message: err instanceof Error ? err.message : "Database check failed",
+      });
     }
+  }
 }

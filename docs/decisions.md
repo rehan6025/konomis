@@ -12,9 +12,9 @@ Plain-English notes on problems we hit and why we solved them a certain way.
 * **Problem:** Auto-summarizing raw IDE chat logs on every message wastes tokens and costs money; manual git-style CLI messages get ignored or lack detail.
 * **Decision:** The user asks their active IDE AI (Antigravity, Codex, Claude, Cursor) to save a checkpoint via MCP before wrapping up. The IDE AI writes a structured Handoff Card for \$0 backend LLM cost.
 
-### 3. Tree-sitter Runs on the Server Worker (Not CLI)
+### 3. Tree-sitter Runs on the Server Worker (Not CLI) *(Superseded by #13)*
 * **Problem:** Running native C++ Tree-sitter bindings inside the user's CLI often breaks on Windows (`node-gyp` errors) and duplicates work when GitHub Webhooks are added later.
-* **Decision:** `konomis CLI` sends only changed files on commit; the Server's BullMQ worker runs Tree-sitter.
+* **Decision (Old):** `konomis CLI` sends only changed files on commit; the Server's BullMQ worker runs Tree-sitter. *(Now superseded by **#13**: run Tree-sitter 100% locally into `.konomis/graph.db` SQLite WAL so raw source code never leaves the user's machine.)*
 
 ### 4. Fast Write + Async Enrich for Checkpoints & Decisions
 * **Problem:** If `POST /checkpoints` only went into a queue, switching from Laptop to PC 5 seconds later might show stale context; but calling an embedding API synchronously slows down writes.
@@ -51,6 +51,15 @@ Plain-English notes on problems we hit and why we solved them a certain way.
 ### 12. Zero-Docker Onboarding for End Users at Launch
 * **Problem:** Strangers and students bounce immediately if forced to run Docker, Postgres, and Redis just to test a CLI.
 * **Decision:** Keep `docker-compose.yaml` for local dev and self-hosters, and ship a hosted free tier behind `npx konomis init` at launch so anyone can start in 30 seconds.
+
+### 13. Architecture Pivot After Deep-Dive (Local AST + Thin Sync + Rescue)
+* **Problem:** Uploading source diffs to cloud BullMQ/Postgres creates privacy pushback, high server costs, and slow recursive-CTE graph queries; also manual-only checkpointing breaks when users hit sudden rate limits.
+* **Decision:**
+  * Move Tree-sitter AST parsing and graph traversal 100% local in Slice 3 (`.konomis/graph.db` SQLite WAL + Hub-Damped Personalized PageRank), keeping the NestJS server thin for Handoff Cards and decisions only.
+  * Add `shortId` (`kn-xxxx`), `worktreeKey`, `dirtyFiles`, and `supersededBy` to checkpoints so parallel git worktrees and uncommitted rate-limit switches never collide.
+  * Return compact Markdown + `[Konomis]` status line from `apps/mcp` in Slice 2A, plus a `.konomis/HANDOFF.md` local mirror for offline fallback and human inspection.
+  * Wire lifecycle hooks in Slice 2B (`konomis init`), then add `konomis rescue` (transcript tail extraction) in Slice 2C.
+
 
 
 

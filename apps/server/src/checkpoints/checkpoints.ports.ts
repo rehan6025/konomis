@@ -14,5 +14,9 @@ export interface IRepoStore {
 
 export interface ICheckpointStore {
   insert(data: NewSessionCheckpoint): Promise<SessionCheckpoint>;
-  findLatest(repositoryId: number, branch: string): Promise<SessionCheckpoint | null>;
+  findLatest(
+    repositoryId: number,
+    branch: string,
+    worktreeKey?: string,
+  ): Promise<SessionCheckpoint | null>;
 }

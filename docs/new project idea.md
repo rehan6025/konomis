@@ -50,31 +50,25 @@ In **one MCP call**:
 
 ---
 
-## 3. System Architecture (HLD)
+## 3. System Architecture (HLD — Thin Sync Server + Local Code Map)
 
 ```text
 ┌──────────────────────────────────┐       ┌──────────────────────────────────┐
 │   LAPTOP (Antigravity/Claude)    │       │     PC / OTHER AI (Codex/Cursor) │
-│  • Local Git + IDE               │       │  • Local Git + IDE               │
-│  • konomis CLI + local MCP       │       │  • local MCP (auto git-drift)    │
+│  • Local Git + IDE + Hooks       │       │  • Local Git + IDE + Hooks       │
+│  • .konomis/HANDOFF.md (mirror)  │       │  • .konomis/HANDOFF.md (fallback)│
+│  • .konomis/graph.db (SQLite WAL)│       │  • .konomis/graph.db (SQLite WAL)│
+│    (local Tree-sitter + PageRank)│       │    (no source code uploaded!)    │
 └────────────────┬─────────────────┘       └────────────────▲─────────────────┘
-                 │ POST /checkpoints, /sync/diff            │ GET /handoff, /symbol-graph
+                 │ POST /checkpoints (~1 KB Handoff Card)   │ GET /checkpoints/latest
                  ▼                                          │
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                   KONOMIS BACKEND SERVER (NestJS v12)                       │
+│               THIN KONOMIS SYNC SERVER (NestJS v12 + Drizzle)               │
 │                                                                             │
-│  ┌─────────────────────────┐          ┌──────────────────────────────────┐  │
-│  │   API Gateway + Auth    │          │      Async Workers (BullMQ)      │  │
-│  │  • ApiKeyGuard          │─────────▶│  • Redis Queue                   │  │
-│  │  • ZodValidationPipe    │          │  • Tree-sitter AST Diff Worker   │  │
-│  │  • Fast Direct Reads    │          │  • Embedding Worker (v2 pgvector)│  │
-│  └────────────┬────────────┘          └────────────────┬─────────────────┘  │
-│               │                                        ▼                    │
-│  ┌───────────────────────────────────────────────────────────────────────┐  │
-│  │                 PostgreSQL + pgvector (Drizzle ORM)                   │  │
-│  │  • repositories (owner_id, remote_url)   • code_symbols & call edges  │  │
-│  │  • session_checkpoints (commit_sha)      • context_decisions (vectors)│  │
-│  └───────────────────────────────────────────────────────────────────────┘  │
+│  • ApiKeyGuard + ZodValidationPipe                                          │
+│  • Checkpoints & Decisions REST API (fast reads & writes)                   │
+│  • PostgreSQL + pgvector: repositories, session_checkpoints, decisions      │
+│    (raw source code & AST graphs stay 100% local on user's machine)         │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -87,6 +81,7 @@ Based on our late-2026 ecosystem research (`docs/market-research.md`):
 2. **Example-Driven Descriptions & Actionable Errors:** Embed concrete call examples in every tool description and return clear error hints so agents never give up and fall back to `grep`.
 3. **Git-Drift Awareness:** Always stamp checkpoints with `commitSha` so stale context is flagged automatically.
 4. **Zero-Docker Try-It Path at Launch:** Students and solo devs bounce on Docker setup—keep `docker-compose.yaml` for self-hosters and deploy a hosted free tier for `npx konomis init`.
+5. **Local AST & Compact Markdown Output:** Keep Tree-sitter parsing **100% local** in `.konomis/graph.db` (SQLite WAL — so raw code never leaves your machine), return compact Markdown + `[Konomis]` status headers from MCP, and mirror checkpoints locally to `.konomis/HANDOFF.md`.
 
 ---
 
@@ -94,10 +89,10 @@ Based on our late-2026 ecosystem research (`docs/market-research.md`):
 
 | Tool Name | What It Does | Slice |
 | :--- | :--- | :--- |
-| `save_checkpoint` | Saves Handoff Card (`workingGoal`, `failedAttempts`, `nextSteps`, `touchedSymbols`) + auto-detected `repoUrl`, `branch`, `commitSha`, `deviceName`. | Slice 2 |
-| `get_session_handoff` | Fetches newest checkpoint for `(repoUrl, branch)` + checks local git-drift since `commitSha`. | Slice 2 |
-| `get_symbol_graph` | Runs BFS over indexed callers/callees/types capped at `tokenBudget`. | Slice 3 |
-| `record_decision` | Saves a permanent "why" architectural note linked to a file/symbol/branch (searchable via `pgvector` in Slice 4). | Slice 3/4 |
+| `save_checkpoint` | Saves Handoff Card (`shortId`, `workingGoal`, `failedAttempts`, `nextSteps`, `touchedSymbols`, `dirtyFiles`, `worktreeKey`, `commitSha`) + mirrors `.konomis/HANDOFF.md`. | Slice 2A |
+| `get_session_handoff` | Fetches newest non-superseded checkpoint for `(repoUrl, branch, worktreeKey)` + local git-drift check (falls back to `.konomis/HANDOFF.md` if offline). | Slice 2A |
+| `get_symbol_graph` | Ranks local `.konomis/graph.db` symbols with **Hub-Damped Personalized PageRank** (penalizing utility hubs like `logger`) capped at `tokenBudget`. | Slice 3 |
+| `record_decision` | Saves a permanent "why" architectural note linked to a file/symbol/branch (with `supersededBy` support; `pgvector` search in Slice 4). | Slice 3/4 |
 
 ---
 
@@ -105,12 +100,12 @@ Based on our late-2026 ecosystem research (`docs/market-research.md`):
 
 * **Implemented in Slice 1 (`apps/server/src/db/schema.ts`):**
   * `repositories`: `id`, `owner_id`, `name`, `remote_url`, `default_branch`, `created_at`, composite `UNIQUE(owner_id, remote_url)`.
-  * `session_checkpoints`: `id`, `repository_id` (FK cascade), `branch`, `commit_sha`, `device_name`, `agent_harness`, `working_goal`, `failed_attempts` (`jsonb`), `next_steps` (`jsonb`), `touched_symbols` (`text[]`), `summary`, `created_at`, indexed on `(repository_id, branch, created_at)`.
-* **Planned for Slice 3 / 4:**
-  * `revisions` (indexed commits per repo/branch)
-  * `code_symbols` (`name`, `kind`, `file_path`, `start_line`, `end_line`, `signature`, `embedding vector(1536)`)
+  * `session_checkpoints`: `id`, `short_id` (`kn-xxxx`), `repository_id` (FK cascade), `branch`, `worktree_key` (default `'main'`), `commit_sha`, `dirty_files` (`jsonb`), `device_name`, `agent_harness`, `working_goal`, `failed_attempts` (`jsonb`), `next_steps` (`jsonb`), `touched_symbols` (`text[]`), `summary`, `superseded_by` (nullable self-FK), `created_at`, indexed on `(repository_id, branch, worktree_key, created_at)`.
+* **Planned Locally in Slice 3 (`.konomis/graph.db` SQLite WAL — never uploaded):**
+  * `code_symbols` (`name`, `kind`, `file_path`, `start_line`, `end_line`, `signature`)
   * `symbol_dependencies` (`source_symbol_id`, `target_symbol_id`, `relation_type`: `'calls' | 'implements' | 'imports'`)
-  * `context_decisions` (`repository_id`, `branch`, `file_path`, `title`, `content`, `source_commit_sha`, `embedding vector(1536)`)
+* **Planned on Server in Slice 3 / 4 (`PostgreSQL + pgvector`):**
+  * `context_decisions` (`repository_id`, `branch`, `file_path`, `title`, `content`, `source_commit_sha`, `superseded_by`, `embedding vector(1536)`)
 
 ---
 
@@ -132,22 +127,29 @@ Based on our late-2026 ecosystem research (`docs/market-research.md`):
 - [x] `docker-compose.yaml` (`pgvector/pgvector:pg16` + `redis`)
 - [x] `@Global() DbModule` (Drizzle + Redis) + `GET /health`
 
-### Slice 1: Save & Resume Backend (`apps/server`) — **Done (Ready for Live Test + Commit)**
-- [x] `repositories` (`ownerId`, composite `uq_repo_owner_url`) & `session_checkpoints` (`commitSha`) schema pushed to Postgres
+### Slice 1: Save & Resume Backend (`apps/server`) — **Done**
+- [x] `repositories` (`ownerId`, composite `uq_repo_owner_url`) & `session_checkpoints` (`shortId`, `worktreeKey`, `commitSha`, `dirtyFiles`, `supersededBy`) schema + migration `0002_wakeful_omega_flight.sql`
 - [x] `ApiKeyGuard` + `@OwnerId()` + `ZodValidationPipe`
 - [x] `RepoUrlNormalizer` + `IRepoStore`/`DrizzleRepoStore` + `ICheckpointStore`/`DrizzleCheckpointStore` + `CheckpointsService`
-- [x] Vitest unit tests (`RepoUrlNormalizer.spec.ts`, `CheckpointsService.spec.ts` — 11 tests passing)
+- [x] Vitest unit tests (`RepoUrlNormalizer.spec.ts`, `CheckpointsService.spec.ts` — 12 tests passing)
 
-### Slice 2: MCP Bridge & Multi-Harness Setup (`apps/mcp` + `apps/cli`) — **Next**
-- [ ] **2A (`apps/mcp`):** `LocalGitContextProvider` (including `getDriftSince(savedSha)`), `HttpKonomisClient`, `KonomisMcpServer` (`save_checkpoint`, `get_session_handoff`), and Vitest suite (`KonomisMcpServer.spec.ts`).
-- [ ] **2B (`apps/cli`):** `konomis init` with `IHarnessConfigurator` adapters for **Antigravity, Codex, Claude Code, and Cursor** (auto-register MCP + inject `AGENTS.md` / `CLAUDE.md` / `.cursorrules`).
+### Slice 2A: MCP Bridge (`apps/mcp`) — **Next**
+- [ ] `LocalGitContextProvider` (repo URL, branch, `worktreeKey`, `commitSha`, `dirtyFiles`, `getDriftSince(savedSha)`)
+- [ ] `HttpKonomisClient` + `.konomis/HANDOFF.md` local mirror / offline fallback
+- [ ] `KonomisMcpServer` (`save_checkpoint`, `get_session_handoff`) with compact Markdown output, `[Konomis]` status header, silent `stderr`, `readOnlyHint`/`idempotentHint`, and `isError: true` recovery hints
+- [ ] Vitest suite (`KonomisMcpServer.spec.ts`)
+
+### Slice 2B: CLI Setup & Hooks (`apps/cli`)
+- [ ] `konomis init` with `IHarnessConfigurator` adapters for **Antigravity, Codex, Claude Code, and Cursor** (auto-register MCP + inject `AGENTS.md` / `CLAUDE.md` / `.cursorrules` + wire lifecycle hooks where supported)
 - [ ] **Live Relay Test:** Save a checkpoint in Antigravity, switch to Codex (or a new chat / another device), and resume cleanly.
 
-### Slice 3: The Code Map Engine (`Tree-sitter + BullMQ + BFS Pruner`)
-- [ ] Add `revisions`, `code_symbols`, `symbol_dependencies`, and `context_decisions` tables.
-- [ ] Build `ParserRegistry` + `TypeScriptParser` inside BullMQ `AstIndexWorker` (`POST /sync/diff` + `konomis sync` git hook).
-- [ ] Build `SymbolGraphPruner` (pure BFS capped at token budget + Vitest suite) and expose `get_symbol_graph` + `record_decision` in `apps/mcp`.
-- [ ] Measure token reduction % vs raw file exploration on real repositories.
+### Slice 2C: Rate-Limit Rescue (`konomis rescue`)
+- [ ] Reactive transcript-tail extraction into a Handoff Card for the top 2 rate-limited IDEs first (zero preemptive save required).
+
+### Slice 3: Local Code Map Engine (`.konomis/graph.db` SQLite WAL)
+- [ ] Build `ParserRegistry` + `TypeScriptParser` running **100% locally** into `.konomis/graph.db` (SQLite WAL — no source code uploaded).
+- [ ] Build `SymbolGraphPruner` (**Hub-Damped Personalized PageRank** so utilities like `logger` don't crowd the token budget) + Vitest suite.
+- [ ] Expose `get_symbol_graph` + `record_decision` in `apps/mcp` and measure honest token-reduction benchmarks.
 
 ### Slice 4: Public Launch for Students & Solo Devs
 - [ ] Add GitHub OAuth / user API key management + deploy hosted free tier (`npx konomis init` works in 30s with zero Docker).

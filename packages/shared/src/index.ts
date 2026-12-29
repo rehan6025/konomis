@@ -3,8 +3,10 @@ export type AgentHarness = "antigravity" | "codex" | "claude" | "cursor";
 export interface CreateCheckpointDto {
   repoUrl: string;
   branch: string;
-  deviceName: string;
+  worktreeKey?: string;
   commitSha?: string;
+  dirtyFiles?: string[];
+  deviceName: string;
   agentHarness: AgentHarness;
   workingGoal: string;
   failedAttempts?: string[];
@@ -15,6 +17,10 @@ export interface CreateCheckpointDto {
 
 export interface CheckpointResponse extends CreateCheckpointDto {
   id: number;
+  shortId: string;
+  worktreeKey: string;
+  dirtyFiles: string[];
+  supersededBy?: number;
   createdAt: string;
 }
 

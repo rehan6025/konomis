@@ -15,6 +15,13 @@
       "when": 1798129511959,
       "tag": "0001_clear_micromax",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798532955169,
+      "tag": "0002_wakeful_omega_flight",
+      "breakpoints": true
     }
   ]
 }

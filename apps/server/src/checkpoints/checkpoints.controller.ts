@@ -30,6 +30,11 @@ export class CheckpointsController {
     query: LatestCheckpointQuery,
     @OwnerId() ownerId: string,
   ) {
-    return this.checkpointsService.getLatest(query.repoUrl, query.branch, ownerId);
+    return this.checkpointsService.getLatest(
+      query.repoUrl,
+      query.branch,
+      ownerId,
+      query.worktreeKey,
+    );
   }
 }

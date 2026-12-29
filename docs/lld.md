@@ -22,7 +22,7 @@ classDiagram
         -IRepoStore repoStore
         -ICheckpointStore checkpointStore
         +create(input, ownerId) CheckpointResponse
-        +getLatest(repoUrl, branch, ownerId) CheckpointResponse
+        +getLatest(repoUrl, branch, ownerId, worktreeKey) CheckpointResponse
     }
     class RepoUrlNormalizer {
         +normalize(rawUrl) NormalizedRepo
@@ -35,7 +35,7 @@ classDiagram
     class ICheckpointStore {
         <<interface>>
         +insert(data) SessionCheckpoint
-        +findLatest(repoId, branch) SessionCheckpoint
+        +findLatest(repoId, branch, worktreeKey) SessionCheckpoint
     }
     class DrizzleRepoStore {
         +upsert(ownerId, name, url) Repository
@@ -43,7 +43,7 @@ classDiagram
     }
     class DrizzleCheckpointStore {
         +insert(data) SessionCheckpoint
-        +findLatest(repoId, branch) SessionCheckpoint
+        +findLatest(repoId, branch, worktreeKey) SessionCheckpoint
     }
 
     ApiKeyGuard --> CheckpointsController : attaches ownerId
@@ -54,11 +54,11 @@ classDiagram
     DrizzleRepoStore ..|> IRepoStore : implements
     DrizzleCheckpointStore ..|> ICheckpointStore : implements
 
-    %% ===== SERVER: AST CODE MAP ENGINE =====
-    class AstIndexWorker {
+    %% ===== LOCAL: AST CODE MAP ENGINE (SLICE 3) =====
+    class LocalAstIndexer {
         -ParserRegistry registry
         -ISymbolStore symbolStore
-        +processDiffJob(job) void
+        +indexChangedFiles(files) void
     }
     class ParserRegistry {
         -Map~string, ILanguageParser~ parsers
@@ -79,10 +79,10 @@ classDiagram
         +parse(filePath, code) ParsedFile
     }
     class SymbolGraphPruner {
-        +prune(root, edges, tokenBudget) PrunedGraph
+        +rankAndPack(seeds, edges, tokenBudget) PrunedGraph
     }
 
-    AstIndexWorker --> ParserRegistry : picks parser
+    LocalAstIndexer --> ParserRegistry : picks parser
     ParserRegistry o-- ILanguageParser : holds
     TypeScriptParser ..|> ILanguageParser : implements
     PythonParser ..|> ILanguageParser : implements
@@ -98,14 +98,18 @@ classDiagram
         <<interface>>
         +getRepoUrl() string
         +getBranch() string
+        +getWorktreeKey() string
         +getCommitSha() string
+        +getDirtyFiles() List~string~
         +getDriftSince(savedSha) GitDrift
         +getDeviceName() string
     }
     class LocalGitContextProvider {
         +getRepoUrl() string
         +getBranch() string
+        +getWorktreeKey() string
         +getCommitSha() string
+        +getDirtyFiles() List~string~
         +getDriftSince(savedSha) GitDrift
         +getDeviceName() string
     }
@@ -185,9 +189,9 @@ Every AI tool stores its MCP config and rules in a different format and location
 ### Part B: `apps/mcp` — Talking to Konomis From Inside the IDE
 When an AI tool boots, it starts `konomis-mcp` (`KonomisMcpServer`) in the project directory.
 
-* **`KonomisMcpServer`:** Registers **4 compact MCP tools max** (`save_checkpoint`, `get_session_handoff`, `get_symbol_graph`, `record_decision`) with concrete example calls in their descriptions and actionable error hints so agents never fall back to `grep`. Takes `--harness <name>` so it knows which editor invoked it.
-* **`IGitContextProvider` (`LocalGitContextProvider`):** Reads local `git config --get remote.origin.url`, `git branch --show-current`, `git rev-parse HEAD`, computes git-drift (`git rev-list --count` + `git diff --name-only` since a saved `commitSha`), and reads `os.hostname()`.
-* **`IKonomisApiClient` (`HttpKonomisClient`):** Handles all HTTPS calls to the NestJS backend and maps `404` on latest handoff cleanly to `null`.
+* **`KonomisMcpServer`:** Registers **4 compact MCP tools max** (`save_checkpoint`, `get_session_handoff`, `get_symbol_graph`, `record_decision`) returning **compact Markdown** + a 1-line `[Konomis]` status header, with concrete example calls, `readOnlyHint`/`idempotentHint`, actionable `isError: true` hints, and silent `stderr` (Windows safety). Mirrors the latest checkpoint locally to **`.konomis/HANDOFF.md`** for human inspection and offline fallback. Takes `--harness <name>` so it knows which editor invoked it.
+* **`IGitContextProvider` (`LocalGitContextProvider`):** Reads local `git config --get remote.origin.url`, `git branch --show-current`, `worktreeKey`, `git rev-parse HEAD`, `git status --porcelain` (`dirtyFiles`), computes git-drift (`git rev-list --count` + `git diff --name-only` since a saved `commitSha`), and reads `os.hostname()`.
+* **`IKonomisApiClient` (`HttpKonomisClient`):** Handles all HTTPS calls to the thin NestJS sync backend and maps `404` on latest handoff cleanly to `null` (falling back to `.konomis/HANDOFF.md` when offline).
 * **Why interfaces?** Unit tests can pass fake in-memory mocks for Git and HTTP and test every MCP tool in milliseconds (**Dependency Inversion Principle**).
 
 ---
@@ -199,21 +203,22 @@ Every request to `/checkpoints` passes cleanly through 4 layers:
 2. **`CheckpointsController` + `ZodValidationPipe`:** Validates request body/query params with Zod and returns `400 Bad Request` on bad data. No DB or business logic here.
 3. **`CheckpointsService`:**
    * Calls **`RepoUrlNormalizer.normalize(rawUrl)`** (pure helper — turns both `git@github.com:u/r.git` and `https://github.com/u/r` into `github.com/u/r`).
+   * Generates a readable **`shortId`** (e.g., `kn-4f2a`).
    * Calls **`IRepoStore.upsert(...)`** to find or create the repository scoped by `(ownerId, remoteUrl)`.
-   * Calls **`ICheckpointStore.insert(...)`** to append a new checkpoint row (or `findLatest(...)` on `GET`, throwing `404` if none exists).
+   * Calls **`ICheckpointStore.insert(...)`** to append a new checkpoint row with `worktreeKey`, `commitSha`, `dirtyFiles`, and `supersededBy: null` (or `findLatest(...)` on `GET`, filtering `isNull(supersededBy)` and throwing `404` if none exists).
 4. **`DrizzleRepoStore` & `DrizzleCheckpointStore`:** The only classes that write Drizzle/Postgres queries (**Repository Pattern**).
 
 ---
 
-### Part D: `apps/server` (Code Map Engine) — Tree-sitter & Token Pruning
-When code changes are sent on commit (`POST /sync/diff`), NestJS pushes a job onto Redis/BullMQ and **`AstIndexWorker`** handles it in the background:
+### Part D: Local Code Map Engine (Slice 3) — Tree-sitter, SQLite WAL & Hub-Damped PageRank
+Raw source code **never leaves the user's machine**. Parsing and graph storage run 100% locally inside `.konomis/graph.db` (**SQLite WAL**, so readers and writers don't lock each other out):
 
 1. **`ParserRegistry` + `ILanguageParser` (Registry + Strategy Pattern):**
-   * `AstIndexWorker` checks the file extension (`.ts`, `.py`) and asks `ParserRegistry.getParser(ext)`.
+   * `LocalAstIndexer` checks the file extension (`.ts`, `.py`) and asks `ParserRegistry.getParser(ext)`.
    * `TypeScriptParser` and (later) `PythonParser` both implement `ILanguageParser.parse(filePath, code)` and return the exact same `ParsedFile` shape (`symbols` + `callEdges`).
-   * Adding a new language never requires editing `AstIndexWorker` (**Open/Closed Principle**).
-2. **`ISymbolStore` (`DrizzleSymbolStore`):** Deletes stale symbols for just the changed/deleted files and inserts the updated symbols and call edges.
-3. **`SymbolGraphPruner`:** Pure algorithm class (`prune(root, edges, tokenBudget)`). Runs a Breadth-First Search (signatures $\to$ direct callers $\to$ types) and stops cleanly once it hits the token budget (e.g. `2,000` tokens).
+   * Adding a new language never requires editing `LocalAstIndexer` (**Open/Closed Principle**).
+2. **`ISymbolStore` (`SqliteSymbolStore`):** Deletes stale symbols for just the changed/deleted files and inserts the updated symbols and call edges into `.konomis/graph.db`.
+3. **`SymbolGraphPruner`:** Pure algorithm class (`rankAndPack(seeds, edges, tokenBudget)`). Runs **Hub-Damped Personalized PageRank** starting from active `touchedSymbols` / query hits—penalizing super-popular utilities like `logger.info` so they don't eat the token budget—and packs signature-only skeletons up to `tokenBudget`.
 
 ---
 
@@ -245,7 +250,7 @@ When code changes are sent on commit (`POST /sync/diff`), NestJS pushes a job on
 ## 5. Testing Plan (Step 5 — Vitest)
 
 * **`RepoUrlNormalizer.spec.ts`:** *(Implemented)* SSH, HTTPS, trailing slashes, uppercase, `local:` fallback.
-* **`CheckpointsService.spec.ts`:** *(Implemented)* Unit tests using fake in-memory `IRepoStore` / `ICheckpointStore` (`create`, `getLatest`, `commitSha`, multi-owner isolation, `404` missing branch).
-* **`KonomisMcpServer.spec.ts`:** *(Slice 2)* Unit tests using fake `IGitContextProvider` + `IKonomisApiClient` verifying `save_checkpoint`, `get_session_handoff`, and git-drift warnings.
-* **`SymbolGraphPruner.spec.ts`:** *(Slice 3)* Pure BFS tests verifying priority ordering and strict token-budget cutoff.
+* **`CheckpointsService.spec.ts`:** *(Implemented)* Unit tests using fake in-memory `IRepoStore` / `ICheckpointStore` (`create`, `getLatest`, `shortId`, `commitSha`, `dirtyFiles`, parallel `worktreeKey` isolation, multi-owner isolation, `404` missing branch).
+* **`KonomisMcpServer.spec.ts`:** *(Slice 2A)* Unit tests using fake `IGitContextProvider` + `IKonomisApiClient` verifying `save_checkpoint`, `get_session_handoff`, compact Markdown header, git-drift warnings, and `.konomis/HANDOFF.md` offline fallback.
+* **`SymbolGraphPruner.spec.ts`:** *(Slice 3)* Pure graph ranking tests verifying hub damping (e.g. `logger` penalized), Personalized PageRank seeding, and strict token-budget cutoff.
 * **`TypeScriptParser.spec.ts`:** *(Slice 3)* Sample TS file $\to$ asserts extracted functions, signatures, and `calls` edges.

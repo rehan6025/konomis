@@ -54,9 +54,12 @@ class FakeCheckpointStore implements ICheckpointStore {
   async insert(data: NewSessionCheckpoint): Promise<SessionCheckpoint> {
     const created: SessionCheckpoint = {
       id: this.nextId++,
+      shortId: data.shortId,
       repositoryId: data.repositoryId,
       branch: data.branch,
+      worktreeKey: data.worktreeKey ?? "main",
       commitSha: data.commitSha ?? null,
+      dirtyFiles: data.dirtyFiles ?? [],
       deviceName: data.deviceName,
       agentHarness: data.agentHarness,
       workingGoal: data.workingGoal,
@@ -64,6 +67,7 @@ class FakeCheckpointStore implements ICheckpointStore {
       nextSteps: data.nextSteps ?? [],
       touchedSymbols: data.touchedSymbols ?? [],
       summary: data.summary ?? null,
+      supersededBy: data.supersededBy ?? null,
       createdAt: new Date(Date.now() + this.nextId * 1000),
     };
     this.rows.push(created);
@@ -73,9 +77,16 @@ class FakeCheckpointStore implements ICheckpointStore {
   async findLatest(
     repositoryId: number,
     branch: string,
+    worktreeKey = "main",
   ): Promise<SessionCheckpoint | null> {
     const matching = this.rows
-      .filter((r) => r.repositoryId === repositoryId && r.branch === branch)
+      .filter(
+        (r) =>
+          r.repositoryId === repositoryId &&
+          r.branch === branch &&
+          r.worktreeKey === worktreeKey &&
+          r.supersededBy === null,
+      )
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id);
 
     return matching[0] ?? null;
@@ -98,7 +109,9 @@ describe("CheckpointsService", () => {
       {
         repoUrl: "git@github.com:rehan/sellvia.git",
         branch: "feat/flash-sale",
+        worktreeKey: "main",
         commitSha: "abc1234",
+        dirtyFiles: ["M src/checkout.service.ts"],
         deviceName: "laptop",
         agentHarness: "antigravity",
         workingGoal: "Fix checkout race condition",
@@ -115,8 +128,10 @@ describe("CheckpointsService", () => {
       "user-1",
     );
 
+    expect(resumed.shortId).toMatch(/^kn-[0-9a-f]{4}$/);
     expect(resumed.repoUrl).toBe("github.com/rehan/sellvia");
     expect(resumed.commitSha).toBe("abc1234");
+    expect(resumed.dirtyFiles).toEqual(["M src/checkout.service.ts"]);
     expect(resumed.workingGoal).toBe("Fix checkout race condition");
     expect(resumed.failedAttempts).toEqual(["Redis Redlock too slow"]);
     expect(resumed.agentHarness).toBe("antigravity");
@@ -127,6 +142,8 @@ describe("CheckpointsService", () => {
       {
         repoUrl: "https://github.com/rehan/konomis",
         branch: "main",
+        worktreeKey: "main",
+        dirtyFiles: [],
         deviceName: "laptop",
         agentHarness: "codex",
         workingGoal: "First goal",
@@ -141,6 +158,8 @@ describe("CheckpointsService", () => {
       {
         repoUrl: "https://github.com/rehan/konomis",
         branch: "main",
+        worktreeKey: "main",
+        dirtyFiles: [],
         deviceName: "pc",
         agentHarness: "antigravity",
         workingGoal: "Updated goal",
@@ -160,11 +179,63 @@ describe("CheckpointsService", () => {
     expect(latest.deviceName).toBe("pc");
   });
 
+  it("isolates parallel git worktrees on the same repo and branch", async () => {
+    await service.create(
+      {
+        repoUrl: "https://github.com/rehan/konomis",
+        branch: "main",
+        worktreeKey: "wt-auth",
+        dirtyFiles: ["M src/auth.ts"],
+        deviceName: "pc",
+        agentHarness: "claude",
+        workingGoal: "Auth worktree",
+        failedAttempts: [],
+        nextSteps: [],
+        touchedSymbols: [],
+      },
+      "local",
+    );
+
+    await service.create(
+      {
+        repoUrl: "https://github.com/rehan/konomis",
+        branch: "main",
+        worktreeKey: "wt-mcp",
+        dirtyFiles: ["M apps/mcp/src/index.ts"],
+        deviceName: "pc",
+        agentHarness: "codex",
+        workingGoal: "MCP worktree",
+        failedAttempts: [],
+        nextSteps: [],
+        touchedSymbols: [],
+      },
+      "local",
+    );
+
+    const authLatest = await service.getLatest(
+      "https://github.com/rehan/konomis",
+      "main",
+      "local",
+      "wt-auth",
+    );
+    const mcpLatest = await service.getLatest(
+      "https://github.com/rehan/konomis",
+      "main",
+      "local",
+      "wt-mcp",
+    );
+
+    expect(authLatest.workingGoal).toBe("Auth worktree");
+    expect(mcpLatest.workingGoal).toBe("MCP worktree");
+  });
+
   it("isolates repositories between different owners", async () => {
     await service.create(
       {
         repoUrl: "https://github.com/rehan/konomis",
         branch: "main",
+        worktreeKey: "main",
+        dirtyFiles: [],
         deviceName: "laptop",
         agentHarness: "cursor",
         workingGoal: "User A secret work",
@@ -185,6 +256,8 @@ describe("CheckpointsService", () => {
       {
         repoUrl: "https://github.com/rehan/konomis",
         branch: "main",
+        worktreeKey: "main",
+        dirtyFiles: [],
         deviceName: "laptop",
         agentHarness: "claude",
         workingGoal: "Main branch task",

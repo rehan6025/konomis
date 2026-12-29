@@ -13,9 +13,9 @@ Git syncs your code files across devices, but **Konomis syncs your AI's working 
 3. **`/compact` Memory Loss & Repo Scraping:** Auto-compaction erases *why* approaches failed, while brute-force `grep` + full-file reads burn tens of thousands of tokens.
 
 **How Konomis solves it:**
-* **Structured Handoff Cards (Way #3 — \$0 backend LLM cost):** Your active AI saves a ~150-token Handoff Card (`workingGoal`, `failedAttempts`, `nextSteps`, `touchedSymbols`, `commitSha`) via MCP before you switch.
-* **Git-Drift Detection:** Comparing the checkpoint's `commitSha` against current `HEAD` warns the next AI if files changed since the checkpoint.
-* **Token-Budgeted AST Code Map *(Slice 3)*:** Tree-sitter parses only `git diff` changed files into a Postgres symbol/call graph and serves pruned caller/signature slices capped to your token budget.
+* **Structured Handoff Cards (Way #3 — \$0 backend LLM cost):** Your active AI saves a ~150-token Handoff Card (`shortId`, `workingGoal`, `failedAttempts`, `nextSteps`, `touchedSymbols`, `commitSha`, `dirtyFiles`, `worktreeKey`) via MCP before you switch, mirrored locally to `.konomis/HANDOFF.md`.
+* **Git-Drift Detection:** Comparing the checkpoint's `commitSha` against current `HEAD` (plus `dirtyFiles`) warns the next AI if code changed since the checkpoint.
+* **Local AST Code Map *(Slice 3)*:** Tree-sitter runs **100% locally** into `.konomis/graph.db` (SQLite WAL) so source code never leaves your machine, serving compact call-graph slices ranked by Hub-Damped Personalized PageRank.
 
 ---
 
@@ -24,9 +24,9 @@ Git syncs your code files across devices, but **Konomis syncs your AI's working 
 ```text
 konomis/
 ├── apps/
-│   ├── server/          # NestJS v12 API + Drizzle ORM + PostgreSQL (pgvector) + Redis/BullMQ
-│   ├── mcp/             # Local stdio MCP bridge (Antigravity, Codex, Claude, Cursor)
-│   └── cli/             # `konomis` CLI (`init`, `sync`)
+│   ├── server/          # Thin NestJS v12 sync API + Drizzle ORM + PostgreSQL (pgvector) for Handoff Cards & decisions
+│   ├── mcp/             # Local stdio MCP bridge + `.konomis/HANDOFF.md` fallback (Antigravity, Codex, Claude, Cursor)
+│   └── cli/             # `konomis` CLI (`init`, hooks, `rescue`, local AST indexer)
 ├── packages/
 │   └── shared/          # Shared TypeScript DTOs & types (`@konomis/shared`)
 ├── docs/
@@ -72,7 +72,9 @@ Verify health: `GET http://localhost:3000/health` $\to$ `{"status":"ok","postgre
 
 ## Build Status & Roadmap
 
-* [x] **Slice 1 — Save & Resume Backend (`apps/server`):** `DbModule`, `/health`, `ApiKeyGuard`, `RepoUrlNormalizer`, Drizzle stores, `POST /checkpoints`, `GET /checkpoints/latest` with `commitSha` & `ownerId` isolation + Vitest unit tests.
-* [ ] **Slice 2 — MCP Bridge & Multi-Harness Setup (`apps/mcp` + `apps/cli`):** `save_checkpoint`, `get_session_handoff` (with git-drift check), and `konomis init` configurators for Antigravity, Codex, Claude Code, and Cursor.
-* [ ] **Slice 3 — Code Map Engine:** BullMQ + Tree-sitter `AstIndexWorker`, `konomis sync`, and BFS `SymbolGraphPruner` (`get_symbol_graph`) + `record_decision`.
-* [ ] **Slice 4 — Zero-Docker Hosted Launch:** GitHub OAuth / API keys, hosted free tier (`npx konomis init`), `pgvector` hybrid `search_memory`, and token-reduction benchmarks.
+* [x] **Slice 1 — Save & Resume Backend (`apps/server`):** `DbModule`, `/health`, `ApiKeyGuard`, `RepoUrlNormalizer`, Drizzle stores, `POST /checkpoints`, `GET /checkpoints/latest` with `shortId`, `worktreeKey`, `dirtyFiles`, `commitSha`, `supersededBy`, & `ownerId` isolation + 12 Vitest unit tests.
+* [ ] **Slice 2A — MCP Bridge (`apps/mcp`):** `save_checkpoint` & `get_session_handoff` returning compact Markdown + `[Konomis]` status header, local git-drift + `dirtyFiles`, silent `stderr`, and `.konomis/HANDOFF.md` offline fallback.
+* [ ] **Slice 2B — CLI Setup & Hooks (`apps/cli`):** `konomis init` configurators & lifecycle hooks for Antigravity, Codex, Claude Code, and Cursor + live Antigravity $\to$ Codex relay test.
+* [ ] **Slice 2C — Rate-Limit Rescue (`konomis rescue`):** Reactive transcript-tail extraction into a Handoff Card for the top 2 IDEs first.
+* [ ] **Slice 3 — Local Code Map Engine:** Local Tree-sitter into `.konomis/graph.db` (SQLite WAL) + Hub-Damped Personalized PageRank (`get_symbol_graph`) + `record_decision`.
+* [ ] **Slice 4 — Zero-Docker Hosted Launch:** GitHub OAuth / API keys, hosted free tier (`npx konomis init`), `pgvector` hybrid `search_memory`, and honest token-reduction benchmarks.

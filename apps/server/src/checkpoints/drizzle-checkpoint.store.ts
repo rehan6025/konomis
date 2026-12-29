@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { DRIZZLE, type DrizzleDb } from "../db/db.module.js";
 import {
   sessionCheckpoints,
@@ -27,6 +27,7 @@ export class DrizzleCheckpointStore implements ICheckpointStore {
   async findLatest(
     repositoryId: number,
     branch: string,
+    worktreeKey = "main",
   ): Promise<SessionCheckpoint | null> {
     const [latest] = await this.db
       .select()
@@ -35,6 +36,8 @@ export class DrizzleCheckpointStore implements ICheckpointStore {
         and(
           eq(sessionCheckpoints.repositoryId, repositoryId),
           eq(sessionCheckpoints.branch, branch),
+          eq(sessionCheckpoints.worktreeKey, worktreeKey),
+          isNull(sessionCheckpoints.supersededBy),
         ),
       )
       .orderBy(desc(sessionCheckpoints.createdAt), desc(sessionCheckpoints.id))

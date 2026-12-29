@@ -36,4 +36,21 @@ Plain-English notes on problems we hit and why we solved them a certain way.
 * **Problem:** Calling Drizzle directly inside services couples business logic to Postgres, making fast unit tests impossible without a live DB.
 * **Decision:** Put Drizzle queries inside `DrizzleRepoStore` / `DrizzleCheckpointStore` behind interfaces so services can be unit-tested in milliseconds with fake in-memory stores.
 
+### 9. Stamp Checkpoints with `commitSha` (Git-Drift Detection)
+* **Problem:** Flat memory files go stale when code changes after a checkpoint, causing the next AI to blindly trust outdated advice ("memory poisoning").
+* **Decision:** Store the current `HEAD` `commitSha` on every checkpoint. When resuming, `apps/mcp` compares `commitSha` vs local `HEAD` and warns the AI how many commits and which files changed since.
+
+### 10. Keep MCP Ultra-Lean (4 Tools Max + Example Calls + Corrective Errors)
+* **Problem:** Bloated MCP servers with 30+ tools burn 30k+ tokens upfront, and vague errors cause agents to ignore MCP and fall back to `grep`.
+* **Decision:** Limit Konomis to 4 compact tools (`save_checkpoint`, `get_session_handoff`, `get_symbol_graph`, `record_decision`), embed concrete call examples in every tool description, and return actionable error hints.
+
+### 11. Support Antigravity, Codex, Claude, and Cursor Equally (Free-Tier Relay)
+* **Problem:** Developers (especially students on free tiers) hit usage limits mid-task and switch across editors, losing all context.
+* **Decision:** Treat **Antigravity, OpenAI Codex, Claude Code, and Cursor** as first-class targets via `AGENTS.md` + per-harness MCP configurators so users can relay sessions cleanly across any tool.
+
+### 12. Zero-Docker Onboarding for End Users at Launch
+* **Problem:** Strangers and students bounce immediately if forced to run Docker, Postgres, and Redis just to test a CLI.
+* **Decision:** Keep `docker-compose.yaml` for local dev and self-hosters, and ship a hosted free tier behind `npx konomis init` at launch so anyone can start in 30 seconds.
+
+
 

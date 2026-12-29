@@ -91,17 +91,22 @@ classDiagram
     class KonomisMcpServer {
         -IGitContextProvider git
         -IKonomisApiClient api
+        -AgentHarness defaultHarness
         +registerTools() void
     }
     class IGitContextProvider {
         <<interface>>
         +getRepoUrl() string
         +getBranch() string
+        +getCommitSha() string
+        +getDriftSince(savedSha) GitDrift
         +getDeviceName() string
     }
     class LocalGitContextProvider {
         +getRepoUrl() string
         +getBranch() string
+        +getCommitSha() string
+        +getDriftSince(savedSha) GitDrift
         +getDeviceName() string
     }
     class IKonomisApiClient {
@@ -180,9 +185,9 @@ Every AI tool stores its MCP config and rules in a different format and location
 ### Part B: `apps/mcp` — Talking to Konomis From Inside the IDE
 When an AI tool boots, it starts `konomis-mcp` (`KonomisMcpServer`) in the project directory.
 
-* **`KonomisMcpServer`:** Only registers the MCP tools (`save_checkpoint`, `get_session_handoff`, `get_symbol_graph`, `record_decision`) and validates tool inputs.
-* **`IGitContextProvider` (`LocalGitContextProvider`):** Reads local `git config --get remote.origin.url`, `git branch --show-current`, and `os.hostname()` so the AI never has to guess what project/branch it's in.
-* **`IKonomisApiClient` (`HttpKonomisClient`):** Handles all HTTPS calls to the NestJS backend.
+* **`KonomisMcpServer`:** Registers **4 compact MCP tools max** (`save_checkpoint`, `get_session_handoff`, `get_symbol_graph`, `record_decision`) with concrete example calls in their descriptions and actionable error hints so agents never fall back to `grep`. Takes `--harness <name>` so it knows which editor invoked it.
+* **`IGitContextProvider` (`LocalGitContextProvider`):** Reads local `git config --get remote.origin.url`, `git branch --show-current`, `git rev-parse HEAD`, computes git-drift (`git rev-list --count` + `git diff --name-only` since a saved `commitSha`), and reads `os.hostname()`.
+* **`IKonomisApiClient` (`HttpKonomisClient`):** Handles all HTTPS calls to the NestJS backend and maps `404` on latest handoff cleanly to `null`.
 * **Why interfaces?** Unit tests can pass fake in-memory mocks for Git and HTTP and test every MCP tool in milliseconds (**Dependency Inversion Principle**).
 
 ---
@@ -239,7 +244,8 @@ When code changes are sent on commit (`POST /sync/diff`), NestJS pushes a job on
 
 ## 5. Testing Plan (Step 5 — Vitest)
 
-* **`RepoUrlNormalizer.spec.ts`:** SSH, HTTPS, trailing slashes, uppercase, `local:` fallback.
-* **`CheckpointsService.spec.ts`:** Unit tests using fake in-memory `IRepoStore` / `ICheckpointStore` (`create`, `getLatest`, `404` missing repo/branch).
-* **`SymbolGraphPruner.spec.ts`:** Pure BFS tests verifying priority ordering and strict token-budget cutoff.
-* **`TypeScriptParser.spec.ts`:** Sample TS file $\to$ asserts extracted functions, signatures, and `calls` edges.
+* **`RepoUrlNormalizer.spec.ts`:** *(Implemented)* SSH, HTTPS, trailing slashes, uppercase, `local:` fallback.
+* **`CheckpointsService.spec.ts`:** *(Implemented)* Unit tests using fake in-memory `IRepoStore` / `ICheckpointStore` (`create`, `getLatest`, `commitSha`, multi-owner isolation, `404` missing branch).
+* **`KonomisMcpServer.spec.ts`:** *(Slice 2)* Unit tests using fake `IGitContextProvider` + `IKonomisApiClient` verifying `save_checkpoint`, `get_session_handoff`, and git-drift warnings.
+* **`SymbolGraphPruner.spec.ts`:** *(Slice 3)* Pure BFS tests verifying priority ordering and strict token-budget cutoff.
+* **`TypeScriptParser.spec.ts`:** *(Slice 3)* Sample TS file $\to$ asserts extracted functions, signatures, and `calls` edges.
